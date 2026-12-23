@@ -1,0 +1,18 @@
+# Python
+venv/
+**/venv/
+.venv/
+**/.venv/
+
+__pycache__/
+*.pyc
+
+.env
+**/.env
+
+# Vector DB
+chroma_db/
+**/chroma_db/
+
+# VS Code
+.vscode/
