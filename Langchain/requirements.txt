@@ -34,7 +34,10 @@ langchain-groq
 langchain-community
 langchain-chroma
 langchain-huggingface
+huggingface_hub
 pypdf
 sentence-transformers
 python-dotenv
 streamlit
+
+mysql-connector-python
