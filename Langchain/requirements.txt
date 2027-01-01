@@ -42,5 +42,3 @@ streamlit
 
 mysql-connector-python
 
-validators
-youtube-transcript-api

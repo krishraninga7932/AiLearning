@@ -101,8 +101,9 @@ st.markdown(
             margin-bottom: 2rem;
         }
 
-        /* Input & Selectbox Styling */
-        div[data-testid="stTextInput"] input {
+        /* Input, TextArea & Selectbox Styling */
+        div[data-testid="stTextInput"] input,
+        div[data-testid="stTextArea"] textarea {
             background-color: #111827 !important;
             color: #F8FAFC !important;
             border: 1px solid rgba(148, 163, 184, 0.20) !important;
@@ -110,7 +111,8 @@ st.markdown(
             padding: 0.75rem 1rem !important;
             font-size: 0.95rem !important;
         }
-        div[data-testid="stTextInput"] input:focus {
+        div[data-testid="stTextInput"] input:focus,
+        div[data-testid="stTextArea"] textarea:focus {
             border-color: #6366F1 !important;
             box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
         }
@@ -154,37 +156,39 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
-# 3. Silent API Key Check from .env
+# 3. Silent API Key Check (.env + Streamlit Cloud Secrets)
 # ---------------------------------------------------------
 groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
-if not groq_api_key and "GROQ_API_KEY" in st.secrets:
-    groq_api_key = st.secrets["GROQ_API_KEY"].strip()
-
+if not groq_api_key:
+    try:
+        groq_api_key = st.secrets.get("GROQ_API_KEY", "").strip()
+    except Exception:
+        groq_api_key = ""
 
 # Brand & Hero Header
 st.markdown("<div class='brand-logo'>✦ Brief<span>AI</span></div>", unsafe_allow_html=True)
 st.markdown("<br><div class='hero-badge'>✦ AI Content Summarizer</div>", unsafe_allow_html=True)
 st.markdown("<div class='hero-title'>Turn Long Videos & Articles into Instant Briefs</div>", unsafe_allow_html=True)
 st.markdown(
-    "<div class='hero-subtitle'>Paste any YouTube video or web article URL below to extract a clean, structured summary.</div>",
+    "<div class='hero-subtitle'>Paste any YouTube video, web article URL, or raw transcript below to extract a clean, structured summary.</div>",
     unsafe_allow_html=True,
 )
 
 if not groq_api_key:
-    st.error("`GROQ_API_KEY` not found in `.env`. Please add it to your `.env` file and refresh.")
+    st.error("`GROQ_API_KEY` not found. Please add it to your `.env` file or Streamlit Cloud Secrets.")
     st.stop()
 
 # ---------------------------------------------------------
 # 4. Clean Inline Input Controls (No Sidebar)
 # ---------------------------------------------------------
-col_url, col_model = st.columns([2.6, 1.1])
+input_mode = st.radio(
+    "Input Mode",
+    options=["URL (Web / YouTube)", "Paste Text / Transcript"],
+    horizontal=True,
+    label_visibility="collapsed",
+)
 
-with col_url:
-    generic_url = st.text_input(
-        "Content URL",
-        placeholder="https://www.youtube.com/watch?v=... or https://example.com/article",
-        label_visibility="collapsed",
-    )
+col_input, col_model = st.columns([2.6, 1.1])
 
 with col_model:
     model_name = st.selectbox(
@@ -198,10 +202,28 @@ with col_model:
         label_visibility="collapsed",
     )
 
+generic_url = ""
+pasted_text = ""
+
+with col_input:
+    if input_mode == "URL (Web / YouTube)":
+        generic_url = st.text_input(
+            "Content URL",
+            placeholder="https://example.com/article or https://www.youtube.com/watch?v=...",
+            label_visibility="collapsed",
+        )
+    else:
+        pasted_text = st.text_area(
+            "Paste Text",
+            placeholder="Paste any article text or YouTube transcript here...",
+            height=150,
+            label_visibility="collapsed",
+        )
+
 summarize_clicked = st.button("Generate Summary", use_container_width=True)
 
 # ---------------------------------------------------------
-# 5. Prompt & Chain Setup (Original Logic Intact)
+# 5. Prompt & Chain Setup
 # ---------------------------------------------------------
 prompt_temp = """
 Provide a clear, well-structured summary of the following content in about 300 words.
@@ -213,19 +235,29 @@ Content:
 prompt = PromptTemplate(template=prompt_temp, input_variables=["text"])
 
 # ---------------------------------------------------------
-# 6. Summarize Action (Original Logic Intact)
+# 6. Summarize Action
 # ---------------------------------------------------------
 if summarize_clicked:
-    if not generic_url.strip():
-        st.error("Please enter a YouTube or Website URL.")
-    elif not validators.url(generic_url):
-        st.error("Please enter a valid URL (YouTube video or Website).")
-    else:
-        try:
-            with st.spinner("Analyzing content and crafting your summary..."):
-                llm = ChatGroq(model=model_name, groq_api_key=groq_api_key)
-                chain = prompt | llm | StrOutputParser()
+    full_text = ""
 
+    if input_mode == "URL (Web / YouTube)":
+        if not generic_url.strip():
+            st.error("Please enter a YouTube or Website URL.")
+            st.stop()
+        elif not validators.url(generic_url):
+            st.error("Please enter a valid URL (YouTube video or Website).")
+            st.stop()
+    else:
+        if not pasted_text.strip():
+            st.error("Please paste some text or a transcript to summarize.")
+            st.stop()
+
+    try:
+        with st.spinner("Analyzing content and crafting your summary..."):
+            llm = ChatGroq(model=model_name, groq_api_key=groq_api_key)
+            chain = prompt | llm | StrOutputParser()
+
+            if input_mode == "URL (Web / YouTube)":
                 if "youtube.com" in generic_url or "youtu.be" in generic_url:
                     loader = YoutubeLoader.from_youtube_url(
                         generic_url,
@@ -251,33 +283,42 @@ if summarize_clicked:
                     st.stop()
 
                 full_text = "\n\n".join(doc.page_content for doc in docs)
+            else:
+                full_text = pasted_text.strip()
 
-                # Short content -> Stuff (1 call)
-                # Long content  -> Map-Reduce with 6000-char chunks
-                if len(full_text) <= 12000:
-                    output_summary = chain.invoke({"text": full_text})
-                else:
-                    splitter = RecursiveCharacterTextSplitter(
-                        chunk_size=6000, chunk_overlap=200
-                    )
-                    chunks = splitter.split_text(full_text)
+            # Short content -> Stuff (1 call)
+            # Long content  -> Map-Reduce with 6000-char chunks
+            if len(full_text) <= 12000:
+                output_summary = chain.invoke({"text": full_text})
+            else:
+                splitter = RecursiveCharacterTextSplitter(
+                    chunk_size=6000, chunk_overlap=200
+                )
+                chunks = splitter.split_text(full_text)
 
-                    map_prompt = PromptTemplate(
-                        template="Summarize this section concisely:\n{text}",
-                        input_variables=["text"],
-                    )
-                    map_chain = map_prompt | llm | StrOutputParser()
-                    chunk_summaries = map_chain.batch(
-                        [{"text": c} for c in chunks],
-                        config={"max_concurrency": 2},
-                    )
-                    output_summary = chain.invoke(
-                        {"text": "\n\n".join(chunk_summaries)}
-                    )
+                map_prompt = PromptTemplate(
+                    template="Summarize this section concisely:\n{text}",
+                    input_variables=["text"],
+                )
+                map_chain = map_prompt | llm | StrOutputParser()
+                chunk_summaries = map_chain.batch(
+                    [{"text": c} for c in chunks],
+                    config={"max_concurrency": 2},
+                )
+                output_summary = chain.invoke(
+                    {"text": "\n\n".join(chunk_summaries)}
+                )
 
-            st.markdown(output_summary)
+        st.markdown(output_summary)
 
-        except Exception as e:
+    except Exception as e:
+        err_msg = str(e)
+        if "blocking requests from your IP" in err_msg or "IpBlocked" in err_msg or "RequestBlocked" in err_msg:
+            st.warning(
+                "YouTube blocks transcript requests from cloud server IPs (Streamlit Cloud). "
+                "You can still test any **web article URL**, or switch to **Paste Text / Transcript** above to summarize a YouTube transcript directly."
+            )
+        else:
             st.error(f"Error: {e}")
 
 st.markdown(
