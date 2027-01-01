@@ -157,6 +157,9 @@ st.markdown(
 # 3. Silent API Key Check from .env
 # ---------------------------------------------------------
 groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
+if not groq_api_key and "GROQ_API_KEY" in st.secrets:
+    groq_api_key = st.secrets["GROQ_API_KEY"].strip()
+
 
 # Brand & Hero Header
 st.markdown("<div class='brand-logo'>✦ Brief<span>AI</span></div>", unsafe_allow_html=True)
