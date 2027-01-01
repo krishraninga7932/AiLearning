@@ -6,3 +6,6 @@ langchain-groq
 langchain-core
 langchain-community
 wikipedia
+
+validators
+youtube-transcript-api
